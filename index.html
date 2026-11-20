@@ -293,7 +293,7 @@ let punto = null, marcador = null, zonaVuelo = null, capaKml = null;
 const DATOS = ['dNombre','dTel','dOperador','dDron','dPiloto','dCategoria','dPc','finalidad','altura'];
 
 // ---------- drones y pilotos guardados en el móvil ----------
-const DRONES_BASE = ['Mavic 3 Pro','Mini 5','Mini 3','Air S2','Matrice 350 RTK','Matrice 4 RTK','Mavic 2 Dual','Avata','Mavic 4'];
+const DRONES_BASE = ['Mavic 3 Pro','Mini 5','Mini 3','Air S2','Matrice 350 RTK','Matrice 4 RTK','Matrice 4E RTK','Mavic 2 Dual','Avata','Mavic 4'];
 function leerLista(k){ try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch(e){ return []; } }
 function guardarLista(k, l){ try { localStorage.setItem(k, JSON.stringify(l)); } catch(e){} }
 function pintarDrones(elegido){
