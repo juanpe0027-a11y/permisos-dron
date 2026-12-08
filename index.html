@@ -838,7 +838,7 @@ function anadirDia(d){
 function diasVuelo(){
   const l = [{ fecha: $('fecha').value, horaIni: $('horaIni').value, horaFin: $('horaFin').value }];
   document.querySelectorAll('#masDias .dia-extra').forEach(f => l.push({ fecha: f.querySelector('.dia-f').value, horaIni: f.querySelector('.dia-hi').value, horaFin: f.querySelector('.dia-hf').value }));
-  return l.filter(d => d.fecha);
+  return l.filter(d => d.fecha).sort((x, y) => (x.fecha + (x.horaIni || '00:00')).localeCompare(y.fecha + (y.horaIni || '00:00')));
 }
 const fechaCorta = f => f ? f.split('-').reverse().join('/') : '[fecha]';
 const textoDias = () => diasVuelo().map(d => `${fechaCorta(d.fecha)} de ${d.horaIni || '--:--'} a ${d.horaFin || '--:--'}`).join('; ') || '[fecha por concretar]';
