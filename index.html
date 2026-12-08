@@ -1414,6 +1414,12 @@ function pintarTramites(zonas, s, h){
       b.onclick = () => pdfBetera(z, h, b, caja);
       ac.appendChild(b); ac.__caja = caja;
     }
+    // helipuertos de Urjato (Airtech Levante): el PC abre su formulario ya relleno
+    if (z.contactos.some(k => /urjato\.odoo\.com/i.test(k.valor))){
+      const b = document.createElement('button'); b.textContent = '🖥️ Abrir Urjato en el PC ya relleno';
+      b.onclick = () => enviarUrjato(b, zonas, z, h);
+      ac.appendChild(b);
+    }
     if (/Espacio aéreo controlado|Zona de aeródromo/.test(z.c.titulo) && z.contactos.some(k => /planea/i.test(k.valor))){
       const a = document.createElement('a'); a.className = 'btn sec'; a.target = '_blank'; a.rel = 'noopener'; a.href = 'https://planea.enaire.es/'; a.textContent = 'Abrir ENAIRE Planea'; ac.appendChild(a);
     }
@@ -1687,6 +1693,28 @@ async function enviarComunicado(b, zu, h, pLugar){
   }
   try { await navigator.clipboard.writeText(texto); fin('Copiado: pégalo en el PC'); }
   catch(e){ fin('No se pudo copiar'); }
+}
+
+// Urjato: los datos van al buzón y el PC abre su formulario y lo rellena (no lo envía)
+async function enviarUrjato(b, zonas, z, h){
+  const clave = $('dPc').value.trim();
+  if (!clave) return alert('Pon la clave de tu PC en «Mis datos» para mandarlo al ordenador.');
+  const antes = b.textContent; b.disabled = true; b.textContent = 'Enviando al PC…';
+  const fin = t => { b.disabled = false; b.textContent = t; setTimeout(() => b.textContent = antes, 3000); };
+  try {
+    const zu = zonas.find(x => x.c.titulo === 'Entorno urbano') || {}, lugar = await lugarDe(punto);
+    const nombre = $('dNombre').value.trim(), partes = nombre.split(/\s+/), corte = partes.length > 2 ? partes.length - 2 : 1;
+    const operador = {
+      numOperador: $('dOperador').value.trim(), telefono: $('dTel').value.trim(), correo: valorExtra('dCorreo'),
+      nombre: partes.slice(0, corte).join(' '), apellidos: partes.slice(corte).join(' '), dni: valorExtra('dDni'),
+      empresa: valorExtra('dEmpresa'), nif: valorExtra('dNif') || valorExtra('dDni'), direccion: valorExtra('dDireccion'),
+    };
+    const datos = { tramite: 'urjato', texto: `Urjato · ${z.nombre || ''}`, dron: $('dDron').value, campos: camposComunicado(zu, h, lugar),
+      operador, categoria: $('dCategoria').value, heli: z.nombre || '' };
+    const r = await (await fetch(TRADUCTOR, { method:'POST', headers:{ 'Content-Type':'text/plain' }, body: JSON.stringify({ clave, datos }) })).json();
+    if (r.error) throw new Error(r.error);
+    fin('✅ Enviado: mira Edge en el PC');
+  } catch(e){ fin(`No se pudo enviar (${e.message})`); }
 }
 
 // ---------- correos ----------
