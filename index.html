@@ -1110,7 +1110,11 @@ function construirZona(c, a, h, suelo){
   const prohibido = !notam && /prohibid[oa]s?\b|no\s+(est[aá]\s+)?permitid[oa]/i.test(textoPlano)
     && !/(salvo|excepto|sin|previa|con)\s+(la\s+|el\s+|una\s+|previa\s+)?(coordinaci|autorizaci|permiso|solicitud)|coordinar|autoriza(do|da|ci)|solicit/i.test(textoPlano);
   if (prohibido) nivel = 'rojo';
-  const z = { c, a, html, nombre, nivel, notam, altura, prohibido };
+  // «Aviso» de actividad militar con correo de Defensa: ENAIRE lo da como informativo, pero Defensa
+  // pide coordinar (p. ej. Sierra Calderona → Bétera manda su PDF de coordinación)
+  const avisoMilitar = !notam && c.titulo === 'Aviso' && /@[\w.-]*mde\.es/i.test(textoPlano);
+  if (avisoMilitar && nivel === 'info') nivel = 'naranja';
+  const z = { c, a, html, nombre, nivel, notam, altura, prohibido, avisoMilitar };
   z.contactos = contactosDe(z);
   z.correos = z.contactos.filter(k => k.tipo === 'email').map(k => k.valor);
   return { ...z, clave: c.url + '|' + (a.notamId || textoPlano.slice(0,300)) };
@@ -1120,6 +1124,7 @@ function construirZona(c, a, h, suelo){
 function fraseClave(z){
   if (z.notam) return z.notam.frase;
   if (z.altura) return z.altura.frase;
+  if (z.avisoMilitar) return 'Zona de actividad militar: coordina el vuelo con Defensa antes de volar (Bétera, por ejemplo, pide rellenar su PDF de coordinación).';
   if (z.c.titulo === 'Entorno urbano') return z.fraseUrbano || 'Si vuelas en zona urbana, comunica el vuelo al Ministerio del Interior con 5 días de antelación.';
   if (/^(ENP|ZEPA)/.test(z.c.url.split('/')[0]) || /natural|aves/i.test(z.c.titulo)) return 'Solo informativo: no molestes a la fauna.';
   const doc = new DOMParser().parseFromString(`<div>${z.html}</div>`, 'text/html');
