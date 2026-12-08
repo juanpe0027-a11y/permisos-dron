@@ -1466,7 +1466,11 @@ async function pdfBetera(z, h, b, caja){
     pon('Texto2.0.0.1', valorExtra('dNif') || valorExtra('dDni'));
     pon('Texto2.0.0.2', nombre); pon('Texto2.0.0.3', valorExtra('dDni'));
     pon('Texto2.0.0.4', valorExtra('dDireccion')); pon('Texto2.0.0.6', $('dTel').value.trim()); pon('Texto2.0.0.7', valorExtra('dCorreo'));
-    pon('Texto2.0.0.8.0', nombre); pon('Texto2.0.0.8.1', $('dTel').value.trim()); pon('Texto2.0.0.8.2', $('dOperador').value.trim());
+    // piloto: el elegido en «Piloto» (si no eres tú, su teléfono no se guarda en la app: se deja para escribirlo)
+    const pil = $('dPiloto').value, px = pil !== 'yo' && leerLista('pd-pilotos').find(x => x.doc === pil);
+    pon('Texto2.0.0.8.0', px ? [px.nombre, px.ape1, px.ape2].filter(Boolean).join(' ') : nombre);
+    pon('Texto2.0.0.8.1', px ? '' : $('dTel').value.trim()); if (px) falta.push(`teléfono del piloto ${px.nombre} (escríbelo en el PDF)`);
+    pon('Texto2.0.0.8.2', $('dOperador').value.trim());
     [['nombre', nombre], ['DNI', valorExtra('dDni')], ['dirección', valorExtra('dDireccion')], ['correo', valorExtra('dCorreo')], ['teléfono', $('dTel').value.trim()], ['nº de operador', $('dOperador').value.trim()]].forEach(([k, v]) => { if (!v) falta.push(k); });
     // 4. dron
     const mod = $('dDron').value, dd = leerLista('pd-drones').find(d => d.modelo === mod) || {}, fab = FABRICA[mod.toLowerCase()] || [];
