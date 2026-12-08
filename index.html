@@ -163,6 +163,9 @@ details summary{cursor:pointer;font-weight:700}
       <div><label for="horaIni">Hora inicio</label><input id="horaIni" type="time" value="10:00"></div>
       <div><label for="horaFin">Hora fin</label><input id="horaFin" type="time" value="12:00"></div>
     </div>
+    <div id="masDias"></div>
+    <div class="acciones"><button type="button" class="sec" id="btnMasDia">＋ Añadir otro día</button></div>
+    <p class="punto" id="avisoFecha" hidden></p>
     <label for="finalidad">Finalidad del vuelo</label>
     <input id="finalidad" placeholder="Ej.: fotografía y vídeo de la zona">
     <label class="check"><input id="foto" type="checkbox" checked> Vuelo fotográfico / vídeo</label>
@@ -692,6 +695,13 @@ function paraQue(tipo, valor, ctx, z){
   if (/más información|mas información|gestor/.test(ctx)) return `${como} consultar dudas al gestor de ${zona} (solo informativo)`;
   return `Contacto que indica ENAIRE para ${zona}`;
 }
+// quita lo que se pega detrás del dominio: «juntadeandalucia.es.Tenga» → «juntadeandalucia.es»
+const TLD = /^(es|com|org|net|eu|cat|gal|eus|int|aero|info|gob|gov|edu|mil|pt|fr|uk|de|it)$/i;
+function limpiaDominio(d){
+  const p = d.split('.');
+  while (p.length > 2 && !TLD.test(p[p.length - 1])) p.pop();
+  return p.join('.');
+}
 function contactosDe(z){
   const a = z.a, lista = [], vistos = new Set();
   const doc = new DOMParser().parseFromString(`<div>${z.html}${a.CONTACTO && !String(z.html).includes('Contacto') ? `<p>Contacto: ${a.CONTACTO}</p>` : ''}${a.PHONE ? `<p>TEL: ${a.PHONE}</p>` : ''}</div>`, 'text/html');
@@ -707,7 +717,7 @@ function contactosDe(z){
   for (const m of texto.matchAll(reMail)){
     // a veces el texto sigue pegado al correo: «…@mde.esTEL: …»
     const dom = m[2].replace(/(?<=\.[a-z]{2,3})(tel[eé]?f?o?n?o?|tlf|tfno|phone|email|contacto|operador)$/i, '');
-    const e = `${m[1]}@${dom}`.toLowerCase(); add('email', e, `mailto:${e}`, contexto(m.index)); }
+    const e = `${m[1]}@${limpiaDominio(dom)}`.toLowerCase(); add('email', e, `mailto:${e}`, contexto(m.index)); }
   String(a.EMAIL || a.email || '').split(/[;,\s]+/).filter(e => /@/.test(e)).forEach(e => add('email', e.trim().toLowerCase(), `mailto:${e.trim()}`, texto));
   // webs: enlaces del texto de ENAIRE y direcciones escritas
   for (const el of doc.querySelectorAll('a[href]')){
@@ -784,6 +794,47 @@ function alturaNotam(t){
   return null;
 }
 const textoAltura = x => !x ? '?' : x.m === 0 ? 'el suelo' : x.m === Infinity ? 'sin límite' : `${Math.round(x.m)} m ${x.sobreSuelo ? 'sobre el suelo' : 'sobre el mar'}`;
+
+// ---------- varios días, cada uno con sus horas ----------
+// El primero es el de arriba (fecha, hora inicio, hora fin); los demás se añaden con «＋ Añadir otro día».
+function anadirDia(d){
+  const ult = diasVuelo().slice(-1)[0] || {};
+  const sig = (() => { if (!ult.fecha) return ''; const x = new Date(ult.fecha + 'T12:00'); x.setDate(x.getDate() + 1); return x.toISOString().slice(0, 10); })();
+  d = d || { fecha: sig, horaIni: ult.horaIni || $('horaIni').value, horaFin: ult.horaFin || $('horaFin').value };
+  const fila = document.createElement('div'); fila.className = 'row dia-extra';
+  fila.innerHTML = '<div><label>Otro día</label><input class="dia-f" type="date"></div>'
+    + '<div class="row" style="gap:6px"><div><label>Inicio</label><input class="dia-hi" type="time"></div><div><label>Fin</label><input class="dia-hf" type="time"></div>'
+    + '<div><label>&nbsp;</label><button type="button" class="sec dia-quitar" aria-label="Quitar este día">✕</button></div></div>';
+  fila.querySelector('.dia-f').value = d.fecha || ''; fila.querySelector('.dia-hi').value = d.horaIni || ''; fila.querySelector('.dia-hf').value = d.horaFin || '';
+  fila.querySelectorAll('input').forEach(i => i.addEventListener('change', () => { avisarAntelacion(); if (punto) consultar(); }));
+  fila.querySelector('.dia-quitar').onclick = () => { fila.remove(); avisarAntelacion(); if (punto) consultar(); };
+  $('masDias').appendChild(fila);
+}
+function diasVuelo(){
+  const l = [{ fecha: $('fecha').value, horaIni: $('horaIni').value, horaFin: $('horaFin').value }];
+  document.querySelectorAll('#masDias .dia-extra').forEach(f => l.push({ fecha: f.querySelector('.dia-f').value, horaIni: f.querySelector('.dia-hi').value, horaFin: f.querySelector('.dia-hf').value }));
+  return l.filter(d => d.fecha);
+}
+const fechaCorta = f => f ? f.split('-').reverse().join('/') : '[fecha]';
+const textoDias = () => diasVuelo().map(d => `${fechaCorta(d.fecha)} de ${d.horaIni || '--:--'} a ${d.horaFin || '--:--'}`).join('; ') || '[fecha por concretar]';
+// días que faltan hasta el primer vuelo
+function diasHastaVuelo(){
+  const f = diasVuelo().map(d => d.fecha).sort()[0]; if (!f) return null;
+  const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  return Math.round((new Date(f + 'T00:00') - hoy) / 864e5);
+}
+// Interior pide 5 días de antelación; Planea, Aena, CTR y ATZ, 20 (se avisa en el resumen)
+function avisarAntelacion(){
+  const n = diasHastaVuelo(), a = $('avisoFecha'); if (!a) return;
+  a.hidden = n === null || n >= 5;
+  if (!a.hidden) a.textContent = `⚠️ Faltan ${n} día(s): el comunicado a Interior se hace con 5 días de antelación y otros trámites (Planea, Aena, CTR, ATZ) piden 20.`;
+}
+function ventanasVuelo(){
+  return diasVuelo().map(d => {
+    const ini = new Date(`${d.fecha}T${d.horaIni || '00:00'}`), fin = new Date(`${d.fecha}T${d.horaFin || '23:59'}`);
+    return { fecha: d.fecha, ini, fin: fin > ini ? fin : new Date(ini.getTime() + 3600e3) };
+  });
+}
 
 // Ventana del vuelo previsto (hora local del móvil)
 function ventanaVuelo(){
@@ -885,21 +936,26 @@ function analizarNotam(a, h, suelo){
     else if (!bajo.sobreSuelo && typeof suelo !== 'number' && bajo.m > h) altura = 'quiza';   // sin altitud del terreno
   }
   if (alto && alto.sobreSuelo && alto.m === 0) altura = 'no';
-  const v = ventanaVuelo();
-  let fecha = 'sin_fecha', horario = null;
-  if (v){
-    const vigente = (!a.itemB || a.itemB <= v.fin.getTime()) && (!a.itemC || a.itemC >= v.ini.getTime());
-    horario = vigente ? horarioActivo(a.itemD, v) : false;
-    fecha = !vigente ? 'no' : horario === false ? 'no_horario' : horario === null ? 'revisar' : 'si';
+  // cada día del vuelo con sus horas: basta con que esté activo en uno
+  const vs = ventanasVuelo();
+  let fecha = 'sin_fecha', diasActivo = [];
+  if (vs.length){
+    const r = vs.map(v => {
+      const vigente = (!a.itemB || a.itemB <= v.fin.getTime()) && (!a.itemC || a.itemC >= v.ini.getTime());
+      const horario = vigente ? horarioActivo(a.itemD, v) : false;
+      return { f: v.fecha, e: !vigente ? 'no' : horario === false ? 'no_horario' : horario === null ? 'revisar' : 'si' };
+    });
+    diasActivo = r.filter(x => x.e === 'si').map(x => fechaCorta(x.f));
+    fecha = r.some(x => x.e === 'si') ? 'si' : r.some(x => x.e === 'revisar') ? 'revisar' : r.some(x => x.e === 'no_horario') ? 'no_horario' : 'no';
   }
   let estado, frase;
   if (altura === 'no'){ estado = 'no'; frase = `No te afecta: empieza a ${textoAltura(bajo)}${!bajo.sobreSuelo && typeof suelo === 'number' ? ` (unos ${Math.round(bajo.m - suelo)} m sobre el suelo aquí)` : ''}, por encima de tus ${h} m.`; }
-  else if (fecha === 'no'){ estado = 'no'; frase = `No está vigente el día de tu vuelo (vigencia ${a.itemBstr} → ${a.itemCstr} UTC).`; }
+  else if (fecha === 'no'){ estado = 'no'; frase = `No está vigente ${vs.length > 1 ? 'ninguno de tus días' : 'el día de tu vuelo'} (vigencia ${a.itemBstr} → ${a.itemCstr} UTC).`; }
   else if (fecha === 'no_horario'){ estado = 'no'; frase = `Vigente ese día pero fuera de tu horario: solo está activo ${horarioEnEspanol(a.itemD)}.`; }
   else if (altura === 'quiza'){ estado = 'quiza'; frase = `Puede afectarte según la altitud del terreno: empieza ${textoAltura(bajo)}.`; }
   else if (fecha === 'revisar'){ estado = 'quiza'; frase = `Vigente ese día; revisa su horario frente al tuyo: ${horarioEnEspanol(a.itemD)}.`; }
   else if (fecha === 'sin_fecha'){ estado = 'quiza'; frase = 'Pon la fecha del vuelo para saber si está activo.'; }
-  else { estado = 'afecta'; frase = `TE AFECTA: activo durante tu vuelo y ${alturas}${a.itemD ? `. Horario: ${horarioEnEspanol(a.itemD)}` : ''}.`; }
+  else { estado = 'afecta'; frase = `TE AFECTA: activo durante tu vuelo${vs.length > 1 ? ` (${diasActivo.join(', ')})` : ''} y ${alturas}${a.itemD ? `. Horario: ${horarioEnEspanol(a.itemD)}` : ''}.`; }
   return { estado, frase, alturas };
 }
 
@@ -1037,7 +1093,7 @@ function construirZona(c, a, h, suelo){
       + `<p>${a.itemE || ''}</p>`;
   } else {
     html = a.REMARKS_TXT || a.REMARKS_TXT_ART || a.DESCRIPTION || '';
-    nombre = a.NAME_TXT || a.IDENT_TXT || a.NOMBRE_50 || a.SITE_NAME || a.NOMBRE || '';
+    nombre = String(a.NAME_TXT || a.IDENT_TXT || a.NOMBRE_50 || a.SITE_NAME || a.NOMBRE || '').split(/<br/i)[0].replace(/<[^>]+>/g, '').trim();
   }
   const textoPlano = html.replace(/<[^>]+>/g,' ');
   let nivel = c.nivel;
@@ -1050,7 +1106,11 @@ function construirZona(c, a, h, suelo){
     if (altura.cumple) nivel = 'ok';
     else if (altura.cumple === false) nivel = 'rojo';
   }
-  const z = { c, a, html, nombre, nivel, notam, altura };
+  // prohibida de verdad: lo dice y no deja salida («salvo/excepto con coordinación o autorización»)
+  const prohibido = !notam && /prohibid[oa]s?\b|no\s+(est[aá]\s+)?permitid[oa]/i.test(textoPlano)
+    && !/(salvo|excepto|sin|previa|con)\s+(la\s+|el\s+|una\s+|previa\s+)?(coordinaci|autorizaci|permiso|solicitud)|coordinar|autoriza(do|da|ci)|solicit/i.test(textoPlano);
+  if (prohibido) nivel = 'rojo';
+  const z = { c, a, html, nombre, nivel, notam, altura, prohibido };
   z.contactos = contactosDe(z);
   z.correos = z.contactos.filter(k => k.tipo === 'email').map(k => k.valor);
   return { ...z, clave: c.url + '|' + (a.notamId || textoPlano.slice(0,300)) };
@@ -1090,9 +1150,32 @@ const MARGEN_TERRENO = 3800;
 const sueloPrudente = suelo => typeof suelo === 'number' ? suelo : MARGEN_TERRENO - 100;
 // DISTVERTLOWER_CODE de ENAIRE: HEIG = desde el suelo, HEIS / STD = desde el mar, HEISG = «AGL/AMSL»
 // (se toma la medida desde el mar, que es la que queda más baja sobre el terreno).
+// Sin LOWER_VAL, ENAIRE a veces lo pone solo en el texto: «Nivel inferior: 5000ft ALT», «FL070», «SFC».
+function inferiorDelTexto(a, suelo){
+  const t = String(a.REMARKS_TXT || a.REMARKS_TXT_ART || a.DESCRIPTION || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const m = t.match(/Nivel inferior\s*:?\s*([^.;<]{1,40})/i); if (!m) return null;
+  const x = m[1].trim();
+  if (/^(SFC|GND|suelo)/i.test(x)) return 0;
+  const fl = x.match(/^FL\s*(\d{2,3})/i); if (fl) return +fl[1] * 30.48 - sueloPrudente(suelo);
+  const n = x.match(/^(\d[\d.,]*)\s*(ft|pies|m)?\b\s*(AGL|SFC|GND|ALT|AMSL|MSL)?/i); if (!n) return null;
+  const v = parseFloat(n[1].replace(/[.,](?=\d{3}\b)/g, '').replace(',', '.')) * (/^m$/i.test(n[2] || 'ft') ? 1 : 0.3048);
+  return /AGL|SFC|GND/i.test(n[3] || '') ? v : v - sueloPrudente(suelo);
+}
+// A veces LOWER_VAL viene a 0 aunque el nivel inferior real esté en DISTVERTLOWER_VAL
+// (p. ej. LER86B: 5000 FT ALT). Se pasa a metros sobre el suelo.
+function inferiorDistVert(a, suelo){
+  const v = a.DISTVERTLOWER_VAL, uom = String(a.DISTVERTLOWER_UOM || '').toUpperCase(), cod = String(a.DISTVERTLOWER_CODE || '').toUpperCase();
+  if (typeof v !== 'number' || v <= 0) return null;
+  const m = uom === 'FL' ? v * 30.48 : uom === 'FT' ? v * 0.3048 : v;
+  const desdeSuelo = uom !== 'FL' && (cod === 'HEI' || cod === 'HEIG' || cod === 'SFC' || cod === 'AGL');
+  return desdeSuelo ? m : m - sueloPrudente(suelo);
+}
 function inferiorSobreSuelo(a, suelo){
   const v = a.LOWER_VAL;
-  if (typeof v !== 'number') return null;
+  // LOWER_VAL a 0: solo se corrige si el texto de ENAIRE también dice que empieza más arriba
+  if (v === 0){ const tx = inferiorDelTexto(a, suelo), d = inferiorDistVert(a, suelo); if (tx !== null && tx > 0) return d !== null ? d : tx; return 0; }
+  if (typeof v !== 'number'){ const d = inferiorDistVert(a, suelo); if (d !== null) return d; }
+  if (typeof v !== 'number') return inferiorDelTexto(a, suelo);
   const cod = String(a.DISTVERTLOWER_CODE || '').toUpperCase().replace(/^HEI/, '');
   const desdeSuelo = (cod === 'G' || cod === 'SFC' || /AGL/i.test(a.DISTVERTLOWER_UOM || '')) && !/S/.test(cod);
   return desdeSuelo ? v : v - sueloPrudente(suelo);
@@ -1209,7 +1292,10 @@ function pintarResumen(zonas, altas, h, fallos, suelo){
   const naranja = zonas.some(z => z.nivel === 'naranja' && (z.c.titulo !== 'Entorno urbano' || z.urbano));
 
   const s = document.createElement('div'); s.className = 'card resumen-final';
-  const veredicto = rojo
+  const prohibidas = zonas.filter(z => z.prohibido);
+  const veredicto = prohibidas.length
+    ? ['rojo', `⛔ PROHIBIDO: aquí NO se puede volar (${prohibidas.map(z => z.c.titulo + (z.nombre ? ` ${z.nombre}` : '')).join(', ')}).`]
+    : rojo
     ? ['rojo', '⛔ NO se puede volar sin coordinación o autorización previa.']
     : naranja ? ['naranja', '⚠️ SÍ se puede volar, cumpliendo condiciones o haciendo algún trámite.']
     : ['ok', `✅ SÍ se puede volar hasta ${h} m.`];
@@ -1232,17 +1318,15 @@ function pintarResumen(zonas, altas, h, fallos, suelo){
   if (altas.length) li(`${altas.length} zona(s) muy por encima de tu vuelo: no te afectan.`, 'ok');
   if (typeof suelo !== 'number') li('No se pudo saber la altitud del terreno: las zonas medidas desde el mar se han tratado con prudencia.', 'naranja');
   if (fallos) li(`Atención: ${fallos} capa(s) de ENAIRE no respondieron; el resumen puede estar incompleto.`, 'rojo');
-  // todos los contactos juntos, con para qué sirve cada uno (los de NOTAM que no te afectan no hacen falta)
-  const todos = [], vistos = new Set();
-  // ni lo que sale siempre (entorno urbano) ni lo que es solo de consulta
-  zonas.filter(z => (!z.notam || z.notam.estado !== 'no') && z.nivel !== 'ok' && (z.c.titulo !== 'Entorno urbano' || z.urbano)).forEach(z => z.contactos.forEach(k => {
-    if (vistos.has(k.valor) || /seguridadaerea.gob.es/.test(k.valor)) return; vistos.add(k.valor);
-    todos.push({ ...k, zona: z.c.titulo + (z.nombre ? ` (${z.nombre})` : '') });
-  }));
-  if (todos.length){
-    const h3 = document.createElement('h3'); h3.textContent = 'Contactos y páginas'; s.appendChild(h3);
-    pintarContactos(todos, s, true);
-  }
+  // antelación: Interior 5 días; Planea, Aena, CTR y ATZ, 20
+  const n = diasHastaVuelo();
+  const pide20 = zonas.some(z => !z.prohibido && z.nivel !== 'ok' && /Espacio aéreo controlado|Zona de aeródromo/.test(z.c.titulo));
+  if (n !== null && pide20 && n < 20) li(`Antelación: faltan ${n} día(s) y Planea / Aena / CTR / ATZ piden 20 días. Puede que no te den la coordinación a tiempo.`, 'rojo');
+  const zuA = zonas.find(z => z.c.titulo === 'Entorno urbano');
+  if (n !== null && zuA && zuA.urbano && n < 5) li(`Antelación: faltan ${n} día(s) y el comunicado a Interior pide 5.`, 'rojo');
+  if (diasVuelo().length > 1) li(`Días del vuelo: ${textoDias()}.`, '');
+  if (prohibidas.length){ $('resultado').appendChild(s); return; }   // prohibido: no se prepara ningún trámite
+  pintarTramites(zonas, s, h);
   // comunicado al Ministerio del Interior: los datos del vuelo, listos para rellenar el formulario en el ordenador
   const zu = zonas.find(z => z.c.titulo === 'Entorno urbano');
   if (zu && zu.urbano !== false){
@@ -1266,6 +1350,78 @@ function pintarResumen(zonas, altas, h, fallos, suelo){
     if (cabecera) cabecera.after(arriba);
   }
   $('resultado').appendChild(s);
+}
+
+// ---------- trámites para este vuelo: una sola lista, cada uno con su botón ----------
+function pintarTramites(zonas, s, h){
+  const foto = $('foto').checked, p = punto;
+  const pendientes = zonas.filter(z => (!z.notam || z.notam.estado !== 'no') && z.nivel !== 'ok' && z.nivel !== 'info' && z.c.titulo !== 'Entorno urbano');
+  const h3 = document.createElement('h3'); h3.textContent = 'Trámites para este vuelo'; s.appendChild(h3);
+  if (!pendientes.length) s.insertAdjacentHTML('beforeend', '<p class="punto">Ninguna zona pide coordinación por correo ni autorización.</p>');
+  const vistos = new Set();
+  pendientes.forEach(z => {
+    const d = document.createElement('div'); d.className = `zona ${z.nivel}`;
+    const t = document.createElement('div'); t.className = 'tit'; t.textContent = z.c.titulo + (z.nombre ? ` — ${z.nombre}` : ''); d.appendChild(t);
+    const f = document.createElement('p'); f.className = 'punto'; f.textContent = fraseClave(z); d.appendChild(f);
+    // contactos sin repetir entre zonas (el mismo PDF o correo sale en varias)
+    const ks = z.contactos.filter(k => !vistos.has(k.valor) && !/seguridadaerea.gob.es/.test(k.valor));
+    ks.forEach(k => vistos.add(k.valor));
+    if (ks.length){ const c = document.createElement('div'); c.className = 'correos'; pintarContactos(ks, c); d.appendChild(c); }
+    const ac = document.createElement('div'); ac.className = 'acciones';
+    if (/fotogr/i.test(z.c.titulo)){
+      const b = document.createElement('button'); b.textContent = '✉️ Correo a CECAF (vuelo fotográfico)';
+      b.onclick = () => { const m = redactarCecaf(z, p, h); location.href = `mailto:${CECAF}?subject=${encodeURIComponent(m.asunto)}&body=${encodeURIComponent(m.cuerpo)}`; };
+      ac.appendChild(b);
+    } else if (z.correos.length){
+      const b = document.createElement('button'); b.textContent = '✉️ Preparar correo';
+      b.onclick = () => abrirCorreo(z, p, h, foto); ac.appendChild(b);
+    }
+    if (/Espacio aéreo controlado|Zona de aeródromo/.test(z.c.titulo) && z.contactos.some(k => /planea/i.test(k.valor))){
+      const a = document.createElement('a'); a.className = 'btn sec'; a.target = '_blank'; a.rel = 'noopener'; a.href = 'https://planea.enaire.es/'; a.textContent = 'Abrir ENAIRE Planea'; ac.appendChild(a);
+    }
+    if (ac.children.length) d.appendChild(ac);
+    s.appendChild(d);
+  });
+  // KML de la zona, para adjuntarlo a los correos
+  const ac = document.createElement('div'); ac.className = 'acciones';
+  const bk = document.createElement('button'); bk.className = 'sec'; bk.textContent = '📎 Descargar KML de la zona';
+  bk.onclick = () => descargarKml(); ac.appendChild(bk); s.appendChild(ac);
+}
+const CECAF = 'cecaf@ea.mde.es';
+function redactarCecaf(z, p, h){
+  const nombre = $('dNombre').value.trim() || '[nombre]';
+  const lineas = [
+    'Buenos días:',
+    '',
+    'Solicito autorización para la toma de fotografías y vídeo aéreos con dron en una zona restringida al vuelo fotográfico, según ENAIRE Drones.',
+    '',
+    `- Zona: ${z.c.titulo}${z.nombre ? ` (${z.nombre})` : ''}`,
+    `- Coordenadas (WGS-84): ${aDms(p[0],'N','S')}, ${aDms(p[1],'E','W')} (${p[0].toFixed(6)}, ${p[1].toFixed(6)})`,
+    zonaVuelo ? `- Zona de vuelo: «${zonaVuelo.nombre}»; adjunto el KML` : '- Zona de vuelo: radio de 100 m alrededor del punto; adjunto el KML',
+    `- Hoja del MTN 1:25.000: ${((z.html || '').replace(/<[^>]+>/g, ' ').match(/Hoja:?\s*([\d-]+)/i) || [])[1] || '[nº de hoja]'}`,
+    `- Fechas y horario: ${textoDias()} (hora local)`,
+    `- Punto de despegue: ${p[0].toFixed(6)}, ${p[1].toFixed(6)}`,
+    `- Altura máxima: ${h} m sobre el suelo`,
+    `- Dron: ${$('dDron').value.trim() || '[modelo]'}`,
+    `- Operador UAS: ${nombre}${$('dOperador').value.trim() ? `, nº ${$('dOperador').value.trim()}` : ''}`,
+    `- Finalidad y destinatario de las imágenes: ${$('finalidad').value.trim() || '[finalidad y para quién son las imágenes]'}`,
+    '',
+    'Muchas gracias. Un saludo,',
+    nombre,
+  ];
+  if ($('dTel').value.trim()) lineas.push(`Tel.: ${$('dTel').value.trim()}`);
+  return { asunto: `Solicitud vuelo fotográfico con dron - ${diasVuelo().map(d => fechaCorta(d.fecha)).join(', ') || 'fecha por concretar'}`, cuerpo: lineas.join('\n') };
+}
+function descargarKml(){
+  const p = punto; if (!p) return;
+  let anillo = zonaVuelo && zonaVuelo.anillo;
+  if (!anillo){ // círculo de 100 m alrededor del punto
+    anillo = []; for (let i = 0; i <= 36; i++){ const a = i * 10 * Math.PI / 180; anillo.push([p[1] + 100 * Math.sin(a) / (111320 * Math.cos(p[0] * Math.PI / 180)), p[0] + 100 * Math.cos(a) / 110540]); }
+  }
+  const nom = (zonaVuelo && zonaVuelo.nombre) || 'Zona de vuelo';
+  const kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${nom}</name><Placemark><name>${nom}</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${anillo.map(v => `${(+v[0]).toFixed(6)},${(+v[1]).toFixed(6)},0`).join(' ')}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }));
+  a.download = `${nom.replace(/[^\w\- ]+/g, '').trim() || 'zona'}.kml`; document.body.appendChild(a); a.click(); a.remove();
 }
 
 // ---------- comunicado al Ministerio del Interior ----------
@@ -1295,6 +1451,7 @@ function textoComunicado(zu, h, l){
     'OPERACIÓN',
     `- Tipo de operación: ${$('finalidad').value.trim() || ($('foto').checked ? 'Grabación de imágenes (fotografía y vídeo)' : '[por concretar]')}`,
     `- Fecha de la operación: ${f ? f.split('-').reverse().join('/') : '[por concretar]'}`,
+    diasVuelo().length > 1 ? `- Todos los días (una actividad por día): ${textoDias()}` : null,
     `- Lugar (población, provincia y CCAA): ${l ? [l.poblacion, l.provincia, l.ccaa].filter(Boolean).join(', ') : '[por concretar]'}`,
     `- Hora prevista de inicio (hora local): ${hi || '[por concretar]'}`,
     `- Hora prevista de finalización (hora local): ${hf || '[por concretar]'}`,
@@ -1324,6 +1481,7 @@ function camposComunicado(zu, h, l){
   const dron = $('dDron').value, pil = $('dPiloto').value;
   return {
     fecha: $('fecha').value, horaIni: $('horaIni').value, horaFin: $('horaFin').value, altura: h,
+    dias: diasVuelo(), fechas: diasVuelo().map(d => d.fecha),
     tipo: ($('finalidad').value.trim() || ($('foto').checked ? 'Fotografía y vídeo aéreo' : '')).slice(0, 30),
     calle: l ? l.calle : '', cp: l ? l.cp : '', poblacion: l ? l.poblacion : '', provincia: l ? l.provincia : '', ccaa: l ? l.ccaa : '',
     centro: [+p[0].toFixed(6), +p[1].toFixed(6)], radio,
@@ -1365,7 +1523,7 @@ function fechaBonita(){
 function redactar(z, p, h, foto){
   const nombre = $('dNombre').value.trim() || '[nombre]';
   const zona = z.c.titulo + (z.nombre ? ` (${z.nombre})` : '');
-  const asunto = `Consulta vuelo de dron - ${zona} - ${$('fecha').value || 'fecha por concretar'}`;
+  const asunto = `Consulta vuelo de dron - ${zona} - ${diasVuelo().map(d => fechaCorta(d.fecha)).join(', ') || 'fecha por concretar'}`;
   const lineas = [
     'Buenos días:',
     '',
@@ -1375,8 +1533,9 @@ function redactar(z, p, h, foto){
     zonaVuelo ? `- Zona de vuelo: «${zonaVuelo.nombre}» (${zonaVuelo.partes}); adjunto el archivo ${zonaVuelo.fichero}` : null,
     `- Ubicación${zonaVuelo ? ' (centro de la zona)' : ''}: ${aDms(p[0],'N','S')}, ${aDms(p[1],'E','W')} (${p[0].toFixed(6)}, ${p[1].toFixed(6)})`,
     `- Mapa: ${enlaceMaps(p)}`,
+    ...(diasVuelo().length > 1 ? [`- Días y horario (hora local): ${textoDias()}`] : [
     `- Fecha: ${fechaBonita()}`,
-    `- Horario: de ${$('horaIni').value || '--:--'} a ${$('horaFin').value || '--:--'} (hora local)`,
+    `- Horario: de ${$('horaIni').value || '--:--'} a ${$('horaFin').value || '--:--'} (hora local)`]),
     `- Altura máxima sobre el suelo: ${h} m`,
     `- Tipo de operación: VLOS, categoría ${$('dCategoria').value}${foto ? ', con toma de fotografía/vídeo' : ''}`,
     `- Finalidad: ${$('finalidad').value.trim() || '[finalidad]'}`,
@@ -1407,6 +1566,8 @@ $('dNombre').addEventListener('change', () => pintarPilotos($('dPiloto').value))
   u.searchParams.delete('pc'); history.replaceState(null, '', u);
 })();
 (function(){ const d=new Date(); d.setDate(d.getDate()+7); $('fecha').value = d.toISOString().slice(0,10); })();
+$('btnMasDia').onclick = () => { anadirDia(); avisarAntelacion(); if (punto) consultar(); };
+$('fecha').addEventListener('change', avisarAntelacion); avisarAntelacion();
 // ?p=lat,lon o lo que llega al compartir desde otra app (Web Share Target)
 const qs = new URLSearchParams(location.search);
 const recibido = [qs.get('p'), qs.get('title'), qs.get('text'), qs.get('url')].filter(Boolean).join(' ').trim();
