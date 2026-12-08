@@ -303,6 +303,20 @@ const NOMBRE_NIVEL = { rojo:'No permitido sin coordinar', naranja:'Condiciones /
 const $ = id => document.getElementById(id);
 let punto = null, marcador = null, zonaVuelo = null, capaKml = null;
 
+// enlace personal «…#datos=…»: carga en este móvil tus datos y tus drones (lo de detrás de # no sale a internet)
+(() => {
+  const m = location.hash.match(/^#datos=(.+)$/); if (!m) return;
+  try {
+    const t = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), o = JSON.parse(new TextDecoder().decode(Uint8Array.from(t, c => c.charCodeAt(0))));
+    const junta = (k, v) => localStorage.setItem(k, JSON.stringify(Object.assign(JSON.parse(localStorage.getItem(k) || '{}'), v)));
+    if (o.datos) junta('permisos-dron', o.datos);
+    if (o.extra) junta('pd-extra', o.extra);
+    if (o.drones) localStorage.setItem('pd-drones', JSON.stringify([...o.drones, ...JSON.parse(localStorage.getItem('pd-drones') || '[]').filter(d => !o.drones.some(x => x.modelo === d.modelo))]));
+    history.replaceState(null, '', location.pathname + location.search);
+    setTimeout(() => alert('✅ Tus datos y tus drones ya están guardados en este móvil.'), 300);
+  } catch(e){ alert('El enlace de datos no es válido.'); }
+})();
+
 // ---------- almacenamiento local (solo comodidad) ----------
 const DATOS = ['dNombre','dTel','dOperador','dDron','dPiloto','dCategoria','dPc','finalidad','altura'];
 
