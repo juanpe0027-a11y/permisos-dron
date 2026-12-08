@@ -258,7 +258,18 @@ details summary{cursor:pointer;font-weight:700}
       </div>
       <div class="row">
         <div><label for="dOperador">Nº de operador UAS</label><input id="dOperador" placeholder="ESP…"></div>
+        <div><label for="dIndicativo">Indicativo de llamada</label><input id="dIndicativo" placeholder="Ej.: ASDR"></div>
       </div>
+      <p class="punto">Para los formularios de coordinación (Bétera…):</p>
+      <div class="row">
+        <div><label for="dEmpresa">Empresa (si la hay)</label><input id="dEmpresa"></div>
+        <div><label for="dNif">NIF de la empresa o tu DNI</label><input id="dNif"></div>
+      </div>
+      <div class="row">
+        <div><label for="dDni">Tu DNI</label><input id="dDni"></div>
+        <div><label for="dCorreo">Correo</label><input id="dCorreo" type="email"></div>
+      </div>
+      <label for="dDireccion">Dirección</label><input id="dDireccion" placeholder="Calle, nº, CP y población">
       <div class="row">
         <div><label for="dCategoria">Categoría</label>
           <select id="dCategoria"><option>Abierta A1</option><option>Abierta A2</option><option>Abierta A3</option><option>Específica</option></select></div>
@@ -1360,6 +1371,7 @@ function pintarResumen(zonas, altas, h, fallos, suelo){
 // ---------- trámites para este vuelo: una sola lista, cada uno con su botón ----------
 function pintarTramites(zonas, s, h){
   const foto = $('foto').checked, p = punto;
+  window.__zonasFoto = zonas.some(z => /fotogr/i.test(z.c.titulo));
   const pendientes = zonas.filter(z => (!z.notam || z.notam.estado !== 'no') && z.nivel !== 'ok' && z.nivel !== 'info' && z.c.titulo !== 'Entorno urbano');
   const h3 = document.createElement('h3'); h3.textContent = 'Trámites para este vuelo'; s.appendChild(h3);
   if (!pendientes.length) s.insertAdjacentHTML('beforeend', '<p class="punto">Ninguna zona pide coordinación por correo ni autorización.</p>');
@@ -1381,10 +1393,18 @@ function pintarTramites(zonas, s, h){
       const b = document.createElement('button'); b.textContent = '✉️ Preparar correo';
       b.onclick = () => abrirCorreo(z, p, h, foto); ac.appendChild(b);
     }
+    // Bétera (Batallón de Helicópteros de Emergencias II): su PDF de coordinación, ya relleno
+    if (z.correos.includes(BETERA.correo)){
+      const b = document.createElement('button'); b.textContent = '📄 Rellenar el PDF de coordinación de Bétera';
+      const caja = document.createElement('div');
+      b.onclick = () => pdfBetera(z, h, b, caja);
+      ac.appendChild(b); ac.__caja = caja;
+    }
     if (/Espacio aéreo controlado|Zona de aeródromo/.test(z.c.titulo) && z.contactos.some(k => /planea/i.test(k.valor))){
       const a = document.createElement('a'); a.className = 'btn sec'; a.target = '_blank'; a.rel = 'noopener'; a.href = 'https://planea.enaire.es/'; a.textContent = 'Abrir ENAIRE Planea'; ac.appendChild(a);
     }
     if (ac.children.length) d.appendChild(ac);
+    if (ac.__caja) d.appendChild(ac.__caja);
     s.appendChild(d);
   });
   // KML de la zona, para adjuntarlo a los correos
@@ -1393,6 +1413,137 @@ function pintarTramites(zonas, s, h){
   bk.onclick = () => descargarKml(); ac.appendChild(bk); s.appendChild(ac);
 }
 const CECAF = 'cecaf@ea.mde.es';
+
+// ---------- PDF de coordinación de Bétera (LEBT) ----------
+// Plantilla oficial en plantillas/coordinacion-lebt.pdf; se rellena aquí, en el móvil, con pdf-lib.
+// Las casillas fijas (condiciones, compromisos…) son las que marcó el usuario en su primer PDF (La Vall, 12/2026).
+const BETERA = { correo: 'bheleme_rpas@mde.es', lebt: [39.6244, -0.4725],
+  fijas: ['Check Box5','Check Box9','Check Box11.0','Check Box11.8','Check Box16','Check Box17.0','Check Box17.4','Check Box17.5','Check Box17.6','Check Box17.7','Check Box17.9','Check Box17.11','Check Box17.13','Check Box17.14','Check Box22.0','Check Box23','Check Box22.1','Check Box19'] };
+// peso y autonomía de fábrica de los drones de la lista (el nº de serie lo pone cada uno al añadir su dron)
+const FABRICA = { 'mavic 3 pro':[958,43], 'mini 5':[249,36], 'mini 3':[249,38], 'air s2':[595,31], 'matrice 350 rtk':[6470,55], 'matrice 4 rtk':[1200,49], 'matrice 4e rtk':[1420,49], 'mavic 2 dual':[899,31], 'avata':[410,18], 'mavic 4':[1063,51] };
+const EXTRA = ['dIndicativo','dEmpresa','dNif','dDni','dCorreo','dDireccion'];
+function leerExtra(){ try { const o = JSON.parse(localStorage.getItem('pd-extra') || '{}'); EXTRA.forEach(k => { if ($(k) && o[k]) $(k).value = o[k]; }); } catch(e){} }
+function guardarExtra(){ try { const o = {}; EXTRA.forEach(k => { if ($(k)) o[k] = $(k).value.trim(); }); localStorage.setItem('pd-extra', JSON.stringify(o)); } catch(e){} }
+EXTRA.forEach(k => { if ($(k)) $(k).addEventListener('change', guardarExtra); }); leerExtra();
+const valorExtra = k => ($(k) && $(k).value.trim()) || '';
+function cargarScript(src){ return new Promise((ok, mal) => { const e = document.createElement('script'); e.src = src; e.onload = ok; e.onerror = () => mal(new Error('no se pudo cargar ' + src)); document.head.appendChild(e); }); }
+const coordTxt = (v, pos, neg) => `${Math.abs(v).toFixed(5)} ${v >= 0 ? pos : neg}`;
+// mapa (ortofoto + zonas de ENAIRE + tu zona en rojo) como PNG para el PDF
+async function mapaZona(anillo, extra, ancho, alto){
+  const merc = ([lat, lon]) => [lon * 20037508.34 / 180, Math.log(Math.tan((90 + lat) * Math.PI / 360)) * 6378137];
+  const pts = [...anillo, ...extra].map(merc);
+  let x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0])), y0 = Math.min(...pts.map(p => p[1])), y1 = Math.max(...pts.map(p => p[1]));
+  const pad = Math.max(x1 - x0, y1 - y0) * 0.25 + 300; x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
+  // misma proporción que la imagen
+  const k = ancho / alto, w = x1 - x0, hh = y1 - y0;
+  if (w / hh > k){ const n = w / k; y0 -= (n - hh) / 2; y1 += (n - hh) / 2; } else { const n = hh * k; x0 -= (n - w) / 2; x1 += (n - w) / 2; }
+  const bbox = `${x0},${y0},${x1},${y1}`, q = `bbox=${bbox}&bboxSR=3857&imageSR=3857&size=${ancho},${alto}&f=image`;
+  const img = src => new Promise((ok, mal) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => mal(new Error('mapa')); i.src = src; });
+  const c = document.createElement('canvas'); c.width = ancho; c.height = alto; const g = c.getContext('2d');
+  g.fillStyle = '#ddd'; g.fillRect(0, 0, ancho, alto);
+  try { g.drawImage(await img(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?${q}&format=jpg`), 0, 0); } catch(e){}
+  try { g.globalAlpha = 0.75; g.drawImage(await img(`${SVC}NSF/Drones_ZG_Aero_V3/MapServer/export?${q}&format=png32&transparent=true`), 0, 0); g.globalAlpha = 1; } catch(e){ g.globalAlpha = 1; }
+  const px = p => { const m = merc(p); return [(m[0] - x0) / (x1 - x0) * ancho, (y1 - m[1]) / (y1 - y0) * alto]; };
+  g.beginPath(); anillo.forEach((p, i) => { const [x, y] = px(p); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath();
+  g.fillStyle = 'rgba(255,0,0,.25)'; g.fill(); g.lineWidth = Math.max(3, ancho / 300); g.strokeStyle = '#ff1a1a'; g.stroke();
+  extra.forEach(p => { const [x, y] = px(p); g.fillStyle = '#ffd400'; g.beginPath(); g.arc(x, y, ancho / 120, 0, 7); g.fill(); g.fillStyle = '#000'; g.font = `bold ${Math.round(ancho / 45)}px sans-serif`; g.fillText('LEBT Bétera', x + ancho / 90, y - ancho / 120); });
+  return await new Promise(ok => c.toBlob(b => b.arrayBuffer().then(ok), 'image/jpeg', 0.82));
+}
+async function pdfBetera(z, h, b, caja){
+  const antes = b.textContent; b.disabled = true; b.textContent = 'Preparando el PDF…';
+  try {
+    if (!window.PDFLib) await cargarScript('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');
+    const { PDFDocument, rgb, StandardFonts } = PDFLib;
+    const doc = await PDFDocument.load(await (await fetch('plantillas/coordinacion-lebt.pdf')).arrayBuffer());
+    const form = doc.getForm(), falta = [];
+    const pon = (n, v) => { try { form.getTextField(n).setText(String(v || '')); } catch(e){} };
+    const marca = n => { try { form.getCheckBox(n).check(); } catch(e){} };
+    const p = punto, dias = diasVuelo().slice().sort((a, b) => (a.fecha + a.horaIni).localeCompare(b.fecha + b.horaIni));
+    const lugar = await lugarDe(p);
+    // 1-3. operador, representante y piloto
+    const nombre = $('dNombre').value.trim(), emp = valorExtra('dEmpresa');
+    pon('Texto2.0.0.0', emp ? `${emp} - ${nombre}` : nombre);
+    pon('Texto2.0.0.1', valorExtra('dNif') || valorExtra('dDni'));
+    pon('Texto2.0.0.2', nombre); pon('Texto2.0.0.3', valorExtra('dDni'));
+    pon('Texto2.0.0.4', valorExtra('dDireccion')); pon('Texto2.0.0.6', $('dTel').value.trim()); pon('Texto2.0.0.7', valorExtra('dCorreo'));
+    pon('Texto2.0.0.8.0', nombre); pon('Texto2.0.0.8.1', $('dTel').value.trim()); pon('Texto2.0.0.8.2', $('dOperador').value.trim());
+    [['nombre', nombre], ['DNI', valorExtra('dDni')], ['dirección', valorExtra('dDireccion')], ['correo', valorExtra('dCorreo')], ['teléfono', $('dTel').value.trim()], ['nº de operador', $('dOperador').value.trim()]].forEach(([k, v]) => { if (!v) falta.push(k); });
+    // 4. dron
+    const mod = $('dDron').value, dd = leerLista('pd-drones').find(d => d.modelo === mod) || {}, fab = FABRICA[mod.toLowerCase()] || [];
+    const mtom = dd.mtom || fab[0], aut = dd.autonomia || fab[1];
+    pon('Texto3.0', /dji/i.test(mod) ? mod : `${dd.fabricante || 'DJI'} ${mod}`); pon('Texto3.1', dd.serie || '');
+    if (!dd.serie) falta.push(`nº de serie del ${mod} (añádelo con «＋ Añadir dron nuevo» con el mismo nombre)`);
+    pon('Texto3.2', valorExtra('dIndicativo')); pon('Texto3.3', mtom ? String(mtom / 1000).replace('.', ',') : ''); pon('Texto3.4', aut || ''); pon('Texto3.6', '1');
+    // 5. justificación
+    pon('Texto1_es_:prefill', $('finalidad').value.trim() || ($('foto').checked ? 'Toma de fotografía y vídeo aéreos' : ''));
+    // 6.1 categoría, VLOS y vuelo fotográfico
+    BETERA.fijas.forEach(marca);
+    const cat = $('dCategoria').value;
+    if (/A1/.test(cat)) marca('Check Box11.1'); if (/A2/.test(cat)) marca('Check Box11.2'); if (/A3/.test(cat)) marca('Check Box11.3'); if (/Espec/.test(cat)) marca('Check Box11.4');
+    marca(window.__zonasFoto ? 'Check Box11.10' : 'Check Box11.11');
+    // 6.2 fechas y horas (si no son seguidos, se dice qué días)
+    const fc = fechaCorta, seguidos = dias.every((d, i) => !i || (new Date(d.fecha) - new Date(dias[i - 1].fecha)) / 864e5 <= 1);
+    if (dias.length){
+      pon('Texto12.0', fc(dias[0].fecha) + (dias.length > 1 && !seguidos ? ` (solo ${dias.map(d => +d.fecha.slice(8)).join(', ').replace(/, (\d+)$/, ' y $1')})` : ''));
+      pon('Texto12.1', fc(dias[dias.length - 1].fecha));
+      pon('Texto12.2', dias.map(d => d.horaIni).sort()[0]); pon('Texto12.3', dias.map(d => d.horaFin).sort().slice(-1)[0]);
+    }
+    pon('Texto12.4', lugar ? [lugar.poblacion, lugar.provincia].filter(Boolean).join(' (') + (lugar.provincia ? ')' : '') : '');
+    // 6.3 zona: polígono (hasta 6 vértices) o círculo de 100 m
+    let anillo;
+    if (zonaVuelo && zonaVuelo.anillo){
+      anillo = zonaVuelo.anillo.map(v => [v[1], v[0]]);
+      if (anillo.length > 1 && anillo[0][0] === anillo[anillo.length - 1][0] && anillo[0][1] === anillo[anillo.length - 1][1]) anillo.pop();
+      marca('Check Box11.14');
+      const paso = anillo.length / Math.min(6, anillo.length);
+      for (let i = 0; i < Math.min(6, anillo.length); i++){ const v = anillo[Math.floor(i * paso)]; pon(`Texto13.${i}.0`, coordTxt(v[0], 'N', 'S')); pon(`Texto13.${i}.1`, coordTxt(v[1], 'E', 'W')); }
+      pon('Texto5', `Zona «${zonaVuelo.nombre}» con la siguiente área definida${anillo.length > 6 ? ' (perímetro completo en el KML adjunto)' : ''}:`);
+    } else {
+      anillo = []; for (let i = 0; i < 36; i++){ const a = i * 10 * Math.PI / 180; anillo.push([p[0] + 100 * Math.cos(a) / 110540, p[1] + 100 * Math.sin(a) / (111320 * Math.cos(p[0] * Math.PI / 180))]); }
+      marca('Check Box11.12'); pon('Texto14.0.0', '100');
+      pon('Texto13.0.0', coordTxt(p[0], 'N', 'S')); pon('Texto13.0.1', coordTxt(p[1], 'E', 'W'));
+      pon('Texto5', 'Área circular de 100 m de radio alrededor del punto:');
+    }
+    pon('Texto14.1.0', String(h));
+    // página 3: las dos imágenes del perímetro (vista general con LEBT y vista cercana)
+    b.textContent = 'Dibujando los mapas…';
+    const pag = doc.getPages()[2], H = pag.getHeight(), fuente = await doc.embedFont(StandardFonts.HelveticaBold);
+    const imgs = [[await mapaZona(anillo, [BETERA.lebt], 1300, 900), 'Vista general con el helipuerto de Bétera (LEBT)', 110],
+                  [await mapaZona(anillo, [], 1300, 900), `Vista cercana de la zona de vuelo${lugar && lugar.poblacion ? ` (${lugar.poblacion})` : ''}`, 464]];
+    for (const [png, tit, arriba] of imgs){
+      const im = await doc.embedJpg(png), w = 481, hh = 333;
+      pag.drawImage(im, { x: 57, y: H - arriba - hh, width: w, height: hh });
+      pag.drawText(tit, { x: 57, y: H - arriba + 4, size: 9, font: fuente, color: rgb(0, 0, 0) });
+    }
+    const bytes = await doc.save();
+    const nombreF = `COORDINACION_UAS_LEBT_${(dias[0] || {}).fecha || 'vuelo'}.pdf`;
+    const fichero = new File([bytes], nombreF, { type: 'application/pdf' });
+    const url = URL.createObjectURL(fichero);
+    caja.innerHTML = '';
+    const nota = document.createElement('p'); nota.className = falta.length ? 'aviso info' : 'punto';
+    nota.textContent = (falta.length ? `⚠️ Falta: ${falta.join(', ')} (ponlo en «Mis datos» y vuelve a pulsar). ` : '✅ PDF relleno. ') + 'Guárdalo, fírmalo con tu certificado (app de firma) y mándalo a ' + BETERA.correo + '.';
+    const ac2 = document.createElement('div'); ac2.className = 'acciones';
+    const a1 = document.createElement('a'); a1.className = 'btn'; a1.href = url; a1.download = nombreF; a1.textContent = '💾 Guardar PDF';
+    const a2 = document.createElement('a'); a2.className = 'btn sec'; a2.href = url; a2.target = '_blank'; a2.rel = 'noopener'; a2.textContent = '👀 Ver';
+    ac2.append(a1, a2);
+    if (navigator.canShare && navigator.canShare({ files: [fichero] })){
+      const b3 = document.createElement('button'); b3.className = 'sec'; b3.textContent = '📤 Compartir (firmar o enviar)';
+      b3.onclick = () => navigator.share({ files: [fichero], title: nombreF, text: `Para: ${BETERA.correo}\n\n${correoBetera(dias).cuerpo}` }).catch(() => {});
+      ac2.appendChild(b3);
+    }
+    const b4 = document.createElement('button'); b4.className = 'sec'; b4.textContent = '✉️ Correo a Bétera';
+    b4.onclick = () => { const m = correoBetera(dias); location.href = `mailto:${BETERA.correo}?subject=${encodeURIComponent(m.asunto)}&body=${encodeURIComponent(m.cuerpo)}`; };
+    ac2.appendChild(b4);
+    caja.append(nota, ac2);
+    b.textContent = '📄 Volver a rellenar el PDF de Bétera';
+  } catch(e){ b.textContent = `No se pudo hacer el PDF (${e.message})`; setTimeout(() => b.textContent = antes, 4000); }
+  b.disabled = false;
+}
+function correoBetera(dias){
+  const nombre = $('dNombre').value.trim() || '[nombre]';
+  return { asunto: `Coordinación UAS LEBT - ${dias.map(d => fechaCorta(d.fecha)).join(', ')}`,
+    cuerpo: ['Buenos días:', '', `Les adjunto el formulario de coordinación de la operación UAS en el área de influencia del helipuerto de Bétera (LEBT), firmado, para ${dias.length > 1 ? 'los días' : 'el día'} ${textoDias()} (hora local).`, '', 'Quedo a su disposición para cualquier aclaración.', '', 'Un saludo,', nombre, $('dTel').value.trim() ? `Tel.: ${$('dTel').value.trim()}` : ''].join('\n').trim() };
+}
 function redactarCecaf(z, p, h){
   const nombre = $('dNombre').value.trim() || '[nombre]';
   const lineas = [
