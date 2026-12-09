@@ -157,14 +157,14 @@ details summary{cursor:pointer;font-weight:700}
     <h2><span class="paso">1</span>Datos del vuelo</h2>
     <div class="row">
       <div><label for="altura">Altura máxima (m sobre el suelo)</label><input id="altura" type="number" min="1" max="120" value="120"></div>
-      <div><label for="fecha">Fecha</label><input id="fecha" type="date"></div>
+      <div><label for="fecha">Fecha</label><select id="fecha"></select></div>
     </div>
     <div class="row">
-      <div><label for="horaIni">Hora inicio</label><input id="horaIni" type="time" value="10:00"></div>
-      <div><label for="horaFin">Hora fin</label><input id="horaFin" type="time" value="12:00"></div>
+      <div><label for="horaIni">Hora inicio</label><select id="horaIni"></select></div>
+      <div><label for="horaFin">Hora fin</label><select id="horaFin"></select></div>
     </div>
     <div id="masDias"></div>
-    <div class="acciones"><button type="button" class="sec" id="btnMasDia">＋ Añadir otro día</button></div>
+    <div class="acciones"><button type="button" class="sec" id="btnMasDia">＋ Añadir otra fecha</button></div>
     <p class="punto" id="avisoFecha" hidden></p>
     <label for="finalidad">Finalidad del vuelo</label>
     <input id="finalidad" placeholder="Ej.: fotografía y vídeo de la zona">
@@ -820,18 +820,41 @@ function alturaNotam(t){
 }
 const textoAltura = x => !x ? '?' : x.m === 0 ? 'el suelo' : x.m === Infinity ? 'sin límite' : `${Math.round(x.m)} m ${x.sobreSuelo ? 'sobre el suelo' : 'sobre el mar'}`;
 
+// ---------- desplegables de fecha y hora ----------
+// Fecha: hoy y los 180 días siguientes. Hora: cada 15 minutos. Si llega un valor que no está, se añade.
+const isoLocal = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+function fijarOpcion(sel, v){
+  if (!v) return;
+  if (![...sel.options].some(o => o.value === v)) sel.add(new Option(/-/.test(v) ? v.split('-').reverse().join('/') : v, v));
+  sel.value = v;
+}
+function llenarFechas(sel, v){
+  const ds = ['dom','lun','mar','mié','jue','vie','sáb'], h = new Date(); h.setHours(12, 0, 0, 0);
+  sel.innerHTML = '';
+  for (let i = 0; i <= 180; i++){
+    const x = new Date(h); x.setDate(h.getDate() + i);
+    sel.add(new Option(`${ds[x.getDay()]} ${x.getDate()}/${x.getMonth() + 1}/${x.getFullYear()}${i === 0 ? ' (hoy)' : i === 1 ? ' (mañana)' : ''}`, isoLocal(x)));
+  }
+  fijarOpcion(sel, v);
+}
+function llenarHoras(sel, v){
+  sel.innerHTML = '';
+  for (let m = 0; m < 1440; m += 15){ const t = `${String(m / 60 | 0).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; sel.add(new Option(t, t)); }
+  fijarOpcion(sel, v);
+}
+
 // ---------- varios días, cada uno con sus horas ----------
-// El primero es el de arriba (fecha, hora inicio, hora fin); los demás se añaden con «＋ Añadir otro día».
+// El primero es el de arriba (fecha, hora inicio, hora fin); los demás se añaden con «＋ Añadir otra fecha».
 function anadirDia(d){
   const ult = diasVuelo().slice(-1)[0] || {};
   const sig = (() => { if (!ult.fecha) return ''; const x = new Date(ult.fecha + 'T12:00'); x.setDate(x.getDate() + 1); return x.toISOString().slice(0, 10); })();
   d = d || { fecha: sig, horaIni: ult.horaIni || $('horaIni').value, horaFin: ult.horaFin || $('horaFin').value };
   const fila = document.createElement('div'); fila.className = 'row dia-extra';
-  fila.innerHTML = '<div><label>Otro día</label><input class="dia-f" type="date"></div>'
-    + '<div class="row" style="gap:6px"><div><label>Inicio</label><input class="dia-hi" type="time"></div><div><label>Fin</label><input class="dia-hf" type="time"></div>'
+  fila.innerHTML = '<div><label>Otra fecha</label><select class="dia-f"></select></div>'
+    + '<div class="row" style="gap:6px"><div><label>Inicio</label><select class="dia-hi"></select></div><div><label>Fin</label><select class="dia-hf"></select></div>'
     + '<div><label>&nbsp;</label><button type="button" class="sec dia-quitar" aria-label="Quitar este día">✕</button></div></div>';
-  fila.querySelector('.dia-f').value = d.fecha || ''; fila.querySelector('.dia-hi').value = d.horaIni || ''; fila.querySelector('.dia-hf').value = d.horaFin || '';
-  fila.querySelectorAll('input').forEach(i => i.addEventListener('change', () => { avisarAntelacion(); if (punto) consultar(); }));
+  llenarFechas(fila.querySelector('.dia-f'), d.fecha); llenarHoras(fila.querySelector('.dia-hi'), d.horaIni); llenarHoras(fila.querySelector('.dia-hf'), d.horaFin);
+  fila.querySelectorAll('select').forEach(i => i.addEventListener('change', () => { avisarAntelacion(); if (punto) consultar(); }));
   fila.querySelector('.dia-quitar').onclick = () => { fila.remove(); avisarAntelacion(); if (punto) consultar(); };
   $('masDias').appendChild(fila);
 }
@@ -1767,7 +1790,7 @@ $('dNombre').addEventListener('change', () => pintarPilotos($('dPiloto').value))
   $('dPc').value = c; guardar();
   u.searchParams.delete('pc'); history.replaceState(null, '', u);
 })();
-(function(){ const d=new Date(); d.setDate(d.getDate()+7); $('fecha').value = d.toISOString().slice(0,10); })();
+(function(){ const d=new Date(); d.setDate(d.getDate()+7); llenarFechas($('fecha'), isoLocal(d)); llenarHoras($('horaIni'), '10:00'); llenarHoras($('horaFin'), '12:00'); })();
 $('btnMasDia').onclick = () => { anadirDia(); avisarAntelacion(); if (punto) consultar(); };
 $('fecha').addEventListener('change', avisarAntelacion); avisarAntelacion();
 // ?p=lat,lon o lo que llega al compartir desde otra app (Web Share Target)
